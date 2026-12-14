@@ -16,7 +16,7 @@ description: >
 license: MIT
 metadata:
   author: Alex Camacho Castilho
-  version: "2.3.1"
+  version: "2.3.2"
   repository: https://github.com/alexccastilho/principal-secops-dev-token-optimizer
 ---
 

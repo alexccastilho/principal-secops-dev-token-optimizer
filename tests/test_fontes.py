@@ -229,9 +229,6 @@ class SafetyTest(unittest.TestCase):
         folder = fontes.cache_dir(None)
         self.assertNotIn(SCRIPT.parent.parent.resolve(), folder.resolve().parents)
 
-    def test_free_text_is_cleaned_and_truncated(self):
-        self.assertEqual(fontes._clean("a\x1b[31m b\nc" + "x" * 200, 10), "a [31m b c...")
-
     def test_text_output_respects_the_character_cap(self):
         code, out = run(["--max-chars", "120", "versao", "php", "--em-uso", "8.1.2"], FakeFetcher())
         self.assertLessEqual(len(out.strip().splitlines()[0]), 200)

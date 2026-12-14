@@ -358,7 +358,7 @@ RULES: List[Rule] = [
          "Desserializacao de dado nao confiavel.",
          "Use JSON com validacao de schema."),
     Rule("yaml-load", "HIGH",
-         _rx(r"\byaml\.load\s*\((?!.*SafeLoader)"),
+         _rx(r"\byaml\.load\s*\((?!(?:[^#\n]|(?<!\s)#)*SafeLoader)"),  # "# SafeLoader" em comentario nao conta
          "yaml.load sem SafeLoader executa codigo que vier no arquivo (Python).",
          "Use yaml.safe_load.",
          only=PY),
@@ -369,7 +369,7 @@ RULES: List[Rule] = [
          "Erro capturado e ignorado em silencio.",
          "Registre no log e decida: tentar de novo, ou recusar a operacao."),
     Rule("except-generico", "MEDIUM",
-         _rx(r"^\s*except\s*:\s*$"),
+         _rx(r"^\s*except\s*:\s*(?:#.*)?$"),
          "except sem tipo captura tudo, ate Ctrl+C e erros de memoria (Python).",
          "Capture a excecao especifica esperada, por exemplo except ValueError.",
          only=PY),
@@ -794,6 +794,19 @@ def _is_comment(stripped: str, kind: str) -> bool:
     return bool(extra) and stripped.lower().startswith(extra)
 
 
+_CLOSED_COMMENT = re.compile(r"(?:\*/|/\*.*?\*/|<!--.*?-->)\s*")
+
+
+def _after_closed_comments(stripped: str) -> str:
+    """O que sobra depois dos comentarios de bloco que abrem a linha e fecham nela."""
+    pos = 0
+    while True:
+        m = _CLOSED_COMMENT.match(stripped, pos)
+        if not m:
+            return stripped[pos:]
+        pos = m.end()
+
+
 def scan_file(path: Path, notes: Dict[str, int]) -> List[Finding]:
     text = read_text(path)
     if text is None:
@@ -815,8 +828,13 @@ def scan_file(path: Path, notes: Dict[str, int]) -> List[Finding]:
         stripped = line.strip()
         if not stripped:
             continue
+        # "/* nota */ system(cmd);" e codigo: as regras leem o que vem depois do
+        # comentario. As de formato inconfundivel continuam lendo a linha toda.
+        code = line
         if _is_comment(stripped, kind):
-            precise_only = True
+            code = _after_closed_comments(stripped)
+            if not code or _is_comment(code, kind):
+                precise_only = True
 
         # A omissao do trecho e decidida pela linha, nao pela regra: qualquer
         # padrao de segredo, de qualquer linguagem, esconde a linha inteira.
@@ -833,7 +851,7 @@ def scan_file(path: Path, notes: Dict[str, int]) -> List[Finding]:
                 continue
             if rule.secret and secret_home:
                 continue
-            m = rule.pattern.search(line)
+            m = rule.pattern.search(line if rule.precise else code)
             if not m:
                 continue
             if rule.id in ("secret-atribuido", "segredo-em-config"):
@@ -980,10 +998,8 @@ def _project_files(root: Path) -> List[Path]:
 
 
 def _read(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
+    # read_text reconhece BOM e UTF-16, que o Windows grava e o npm aceita.
+    return (read_text(path) or "").replace("\r\n", "\n")
 
 
 # Nomes de produto que terminam como arquivo e nunca sao um arquivo do projeto.
@@ -1059,13 +1075,16 @@ def check_delivery(root: Path) -> List[str]:
     js = [f for ext in _JS_EXTS for f in by_ext.get(ext, [])]
     declared_cache: Dict[Path, Optional[set]] = {}
 
-    def nearest_manifest(f: Path) -> Optional[Path]:
+    def manifests_above(f: Path) -> List[Path]:
+        """Do mais proximo ao da raiz. O Node procura o pacote pasta acima, entao num
+        monorepo vale tambem o que esta declarado no package.json da raiz."""
+        found = []
         for parent in f.parents:
             if (parent / "package.json").is_file():
-                return parent / "package.json"
+                found.append(parent / "package.json")
             if parent == root:
-                return None
-        return None
+                break
+        return found
 
     def declared_in(manifest: Path) -> set:
         if manifest not in declared_cache:
@@ -1084,7 +1103,7 @@ def check_delivery(root: Path) -> List[str]:
     undeclared: Dict[str, set] = {}
     no_manifest = set()
     for f in js:
-        manifest = nearest_manifest(f)
+        manifests = manifests_above(f)
         for spec in _js_imports(_read(f)):
             # node:, https:, npm:, jsr:, virtual: e aliases de caminho (@/, ~/, #) nao sao pacotes do registro.
             if ":" in spec or spec.startswith(("@/", "~", "#")):
@@ -1092,10 +1111,10 @@ def check_delivery(root: Path) -> List[str]:
             pkg = "/".join(spec.split("/")[:2]) if spec.startswith("@") else spec.split("/")[0]
             if pkg in _NODE_BUILTINS:
                 continue
-            if manifest is None:
+            if not manifests:
                 no_manifest.add(pkg)
-            elif pkg not in declared_in(manifest):
-                undeclared.setdefault(rel(manifest), set()).add(pkg)
+            elif not any(pkg in declared_in(m) for m in manifests):
+                undeclared.setdefault(rel(manifests[0]), set()).add(pkg)
     for manifest, pkgs in sorted(undeclared.items()):
         for pkg in sorted(pkgs):
             problems.append("Pacote '%s' e usado no codigo mas nao esta no %s." % (pkg, manifest))

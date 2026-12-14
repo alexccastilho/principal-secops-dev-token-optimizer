@@ -4,6 +4,22 @@
 
 All notable changes to this project. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [SemVer](https://semver.org/).
 
+## [2.3.2] - 2026-12-14
+
+Cases where a script said "ok" without having checked, found in an adversarial review of 2.3.1. The new tests are in `tests/test_false_ok.py`.
+
+### Fixed
+- `fontes.py versao`: a version with fewer numbers than the latest patch (Java `21.0.1` against `21.0.13.1`) was not compared, and the answer did not say so. It is now compared, Java 8 is read as `8u100`, `1.8.0_362` and `jdk8u100-b01`, and an incomplete version (`21`) gets "patch not compared".
+- `fontes.py deps`, files that were skipped in silence: requirements with `--hash` and line continuations, files in UTF-16 or with a BOM, nested packages in npm locks (old format and workspaces) and `npm-shrinkwrap.json` are now read. A lock that cannot be read, or whose format is not supported (`yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `bun.lockb`, `Pipfile.lock`, `pdm.lock`), is named before the package list and gives exit 3 instead of 0 when no flaw is found.
+- `fontes.py deps`, privacy: a private source declared in a file with a BOM or in UTF-16 was not seen, so the names of internal packages could be sent to OSV. A configuration file that cannot be read now counts as private.
+- `fontes.py deps`, suggested version: it could still be hit by another of the known flaws, and a commit hash could appear as a version. It now fixes every flaw that was checked, or the answer says how many it fixes.
+- `fontes.py deps`, sources: the next pages of an OSV answer are read, and a list that stays incomplete gives exit 3. When CISA KEV or the detail of a flaw does not answer, the output says "not checked" instead of reading as "not exploited" or "no fixed version".
+- Scanner: code after a block comment closed on the same line (`/* x */ system(cmd);`) was skipped; `yaml.load(d)  # SafeLoader` and `except:  # comment` were not reported.
+- `--entrega`: a package declared in the `package.json` of a monorepo root, or a `package.json` with a BOM, failed the gate by mistake.
+
+### Changed
+- `fontes.py --json`: the `resumo` field, free text written by third parties, is gone. New fields: `nao_lidos`, `detalhe_conferido`, `detalhadas`, `correcao_parcial` and `sem_correcao`. `explorada_ativamente` and `kev` are null when they were not checked.
+
 ## [2.3.1] - 2026-11-27
 
 Fixes from an external audit of 2.3.0. Each one has a test that failed before the fix.
