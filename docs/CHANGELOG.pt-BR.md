@@ -4,6 +4,22 @@
 
 Todas as mudanças relevantes deste projeto. Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), versões em [SemVer](https://semver.org/lang/pt-BR/).
 
+## [2.3.2] - 2026-12-14
+
+Casos em que um script dizia "ok" sem ter conferido, achados numa revisão adversária da 2.3.1. Os testes novos estão em `tests/test_false_ok.py`.
+
+### Corrigido
+- `fontes.py versao`: uma versão com menos números que o último patch (Java `21.0.1` contra `21.0.13.1`) não era comparada, e a resposta não avisava. Agora é comparada, o Java 8 é lido como `8u100`, `1.8.0_362` e `jdk8u100-b01`, e uma versão incompleta (`21`) recebe "patch não comparado".
+- `fontes.py deps`, arquivos pulados em silêncio: agora são lidos requirements com `--hash` e continuação de linha, arquivos em UTF-16 ou com BOM, pacotes aninhados nos locks do npm (formato antigo e workspaces) e `npm-shrinkwrap.json`. Um lock que não pode ser lido, ou de formato não suportado (`yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `bun.lockb`, `Pipfile.lock`, `pdm.lock`), é citado antes da lista de pacotes e dá saída 3 em vez de 0 quando nenhuma falha é encontrada.
+- `fontes.py deps`, privacidade: uma fonte privada declarada num arquivo com BOM ou em UTF-16 não era vista, então nomes de pacotes internos podiam ir para o OSV. Um arquivo de configuração que não pode ser lido agora conta como privado.
+- `fontes.py deps`, versão sugerida: ela ainda podia ter outra das falhas conhecidas, e um hash de commit podia aparecer como versão. Agora ela corrige todas as falhas conferidas, ou a resposta diz quantas corrige.
+- `fontes.py deps`, fontes: as páginas seguintes de uma resposta do OSV são lidas, e uma lista que continue incompleta dá saída 3. Quando o KEV da CISA ou o detalhe de uma falha não responde, a saída diz "não conferido" em vez de parecer "não explorada" ou "sem versão corrigida".
+- Scanner: o código depois de um comentário de bloco fechado na mesma linha (`/* x */ system(cmd);`) era pulado; `yaml.load(d)  # SafeLoader` e `except:  # comentário` não eram apontados.
+- `--entrega`: um pacote declarado no `package.json` da raiz de um monorepo, ou um `package.json` com BOM, reprovava o portão por engano.
+
+### Alterado
+- `fontes.py --json`: saiu o campo `resumo`, texto livre escrito por terceiros. Campos novos: `nao_lidos`, `detalhe_conferido`, `detalhadas`, `correcao_parcial` e `sem_correcao`. `explorada_ativamente` e `kev` ficam nulos quando não foram conferidos.
+
 ## [2.3.1] - 2026-11-27
 
 Correções de uma auditoria externa da 2.3.0. Cada uma tem um teste que falhava antes da correção.

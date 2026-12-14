@@ -14,7 +14,8 @@ page, so fetched content cannot act as instructions.
 
 Global options: --json, --cache-dir DIR, --offline (or SECOPS_OFFLINE=1), --max-chars N.
 Exit codes: 0 ok; 1 something to act on (end of life, behind the latest patch, known flaw);
-2 usage error or unknown technology; 3 could not check (no network, source down or changed).
+2 usage error or unknown technology; 3 could not check (no network, source down or changed, a lock
+file this script cannot read).
 
 Python 3.8+, standard library only. Author: Alex Camacho Castilho
 """
@@ -51,6 +52,7 @@ TTL = {"eol": 24 * 3600, "osv": 6 * 3600, "kev": 24 * 3600}
 TIMEOUT = 15
 MAX_BYTES = 8 * 1024 * 1024
 MAX_DETAILS = 25
+MAX_PAGES = 5
 USER_AGENT = "secops-fontes/1 (+https://github.com/alexccastilho/principal-secops-dev-token-optimizer)"
 
 OK, ACT, USAGE, UNCHECKED = 0, 1, 2, 3
@@ -176,11 +178,6 @@ def find_tech(registry: Dict[str, Any], name: str) -> Tuple[str, Dict[str, Any]]
 
 # --------------------------------------------------------------------------- versions
 
-def _vtuple(text: str) -> Tuple[int, ...]:
-    nums = re.findall(r"\d+", text or "")
-    return tuple(int(n) for n in nums[:4])
-
-
 def _vkey(text: str) -> Tuple[Any, ...]:
     """Chave para comparar versoes: 1.2.3-rc1 < 1.2.3 < 1.2.3.post1.
     Fase: 0 dev, 1 pre-release (alpha, beta, rc, pseudo-versao do Go), 2 final, 3 post."""
@@ -213,9 +210,24 @@ def _status(rel: Dict[str, Any]) -> Tuple[str, bool]:
 
 
 def normalize_version(text: str) -> str:
-    """'v22.3.0', '^8.1', '>=3.11', 'net8.0', 'PHP 8.2.10' -> the first dotted number."""
+    """'v22.3.0', '^8.1', '>=3.11', 'net8.0', 'PHP 8.2.10' -> the first dotted number.
+    Java 8 writes its patch as '8u514' or '1.8.0_514': both become '8.0.514'."""
+    java8 = re.search(r"(?<![\d.])(?:1\.(\d+)\.0_|(\d+)u)(\d+)", text or "")
+    if java8:
+        return f"{java8.group(1) or java8.group(2)}.0.{java8.group(3)}"
     m = re.search(r"\d+(?:\.\d+)*", text or "")
     return m.group(0) if m else (text or "").strip()
+
+
+def _behind(in_use: str, latest: str) -> Optional[bool]:
+    """Is in_use older than the latest patch? Three numbers are a whole version, so 21.0.13 is
+    behind 21.0.13.1. "21" or "21.0" may be any patch of the cycle, and the answer is None."""
+    mine, last = ([int(n) for n in re.findall(r"\d+", normalize_version(v))] for v in (in_use, latest))
+    if mine[:len(last)] != last[:len(mine)]:
+        return mine < last
+    if not any(last[len(mine):]):
+        return False
+    return True if len(mine) >= 3 else None
 
 
 def match_cycle(releases: List[Dict[str, Any]], in_use: str) -> Optional[Dict[str, Any]]:
@@ -248,7 +260,7 @@ def cmd_versao(args, fetch: Fetcher, registry) -> Tuple[int, Dict[str, Any], Lis
             return ACT, out, lines
         status, act = _status(rel)
         latest = (rel.get("latest") or {})
-        behind = bool(latest.get("name")) and _vkey(args.em_uso) < _vkey(latest["name"]) and len(_vtuple(args.em_uso)) >= len(_vtuple(latest["name"]))
+        behind = _behind(args.em_uso, latest["name"]) if latest.get("name") else None
         out["em_uso"] = {"versao": args.em_uso, "ciclo": rel.get("name"), "status": status,
                          "ultimo_patch": latest.get("name"), "atras_do_patch": behind, "notas": latest.get("link")}
         line = f"{tech['nome']} {args.em_uso} (ciclo {rel.get('name')}): {status}."
@@ -256,6 +268,8 @@ def cmd_versao(args, fetch: Fetcher, registry) -> Tuple[int, Dict[str, Any], Lis
             line += f" Último patch do ciclo: {latest['name']} ({latest.get('date') or '?'})."
         if behind:
             line += " A versão em uso está atrás do patch: atualizar corrige falhas listadas nas notas."
+        elif behind is None:
+            line += " Patch não comparado: informe a versão completa em uso."
         lines.append(line)
         if latest.get("link"):
             lines.append(f"Notas: {latest['link']}")
@@ -274,6 +288,17 @@ def cmd_versao(args, fetch: Fetcher, registry) -> Tuple[int, Dict[str, Any], Lis
 NPM_REGISTRY = "https://registry.npmjs.org/"
 PYPI_INDEX = ("https://pypi.org/simple", "https://files.pythonhosted.org/")
 CRATES_INDEX = ("registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/")
+
+
+def _read_text(path: Path) -> str:
+    """Windows tools save UTF-8 with a byte order mark, and PowerShell 5.1 saves UTF-16. Read as
+    plain UTF-8, those files look empty or lose the first line, be it a package or a private index."""
+    data = path.read_bytes()
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", errors="replace")
+    if b"\x00" in data:
+        raise ValueError("not a text file")
+    return data.decode("utf-8-sig", errors="replace")
 
 
 def _go_private(module: str, own: str) -> bool:
@@ -304,7 +329,10 @@ def _nuget_private_feed(lock: Path, top: Path) -> bool:
     configs.append(Path.home() / ".nuget" / "NuGet" / "NuGet.Config")
     for cfg in configs:
         if cfg.is_file():
-            text = cfg.read_text(encoding="utf-8", errors="replace")
+            try:
+                text = _read_text(cfg)
+            except (OSError, ValueError):
+                return True  # cannot tell: treat as private
             for url in re.findall(r'value\s*=\s*"([^"]+)"', text):
                 if "://" in url and not url.startswith("https://api.nuget.org/"):
                     return True
@@ -329,21 +357,35 @@ def _pip_private_index() -> bool:
         configs += [Path(os.environ["VIRTUAL_ENV"]) / n for n in ("pip.ini", "pip.conf")]
     for cfg in configs:
         try:
-            text = cfg.read_text(encoding="utf-8", errors="replace") if cfg.is_file() else ""
-        except OSError:
-            continue
+            text = _read_text(cfg) if cfg.is_file() else ""
+        except (OSError, ValueError):
+            return True  # cannot tell: treat as private
         for m in re.finditer(r"^\s*(index-url|extra-index-url|find-links)\s*=\s*(.+)$", text, re.M):
             if private(m.group(2).strip()):
                 return True
     return False
 
 
-def read_locks(folder: Path) -> Tuple[List[Tuple[str, str, str, str]], List[str]]:
+# Lock files that list dependencies in a format this script does not read.
+UNSUPPORTED_LOCKS = frozenset({"yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "Pipfile.lock", "pdm.lock"})
+
+
+def _npm_v1(deps: Dict[str, Any]):
+    """Lockfile version 1 nests the packages of a package inside it."""
+    for dep, entry in deps.items():
+        yield dep, entry
+        if isinstance(entry, dict):
+            yield from _npm_v1(entry.get("dependencies") or {})
+
+
+def read_locks(folder: Path, unread: Optional[List[str]] = None) -> Tuple[List[Tuple[str, str, str, str]], List[str]]:
     """((ecosystem, name, version, file) for every public pinned dependency, skipped notes).
 
     Only a dependency that provably comes from the public registry is listed. Anything from a
     private registry, a path, a URL or a Git repository, or a file that mixes in a private
-    index, is left out and never sent to a third party."""
+    index, is left out and never sent to a third party. Files that could not be read go to
+    `unread`, so the caller never takes them for clean ones."""
+    unread = [] if unread is None else unread
     found: List[Tuple[str, str, str, str]] = []
     skipped: List[str] = []
     skip = {"node_modules", "vendor", ".git", ".venv", "venv", "__pycache__", "target", "bin", "obj"}
@@ -357,38 +399,41 @@ def read_locks(folder: Path) -> Tuple[List[Tuple[str, str, str, str]], List[str]
     for path in walk():
         name, rel = path.name, str(path.relative_to(folder))
         try:
-            if name == "composer.lock":
-                data = json.loads(path.read_text(encoding="utf-8"))
+            if name in UNSUPPORTED_LOCKS:
+                unread.append(f"{rel} (formato que este script não lê)")
+            elif name == "composer.lock":
+                data = json.loads(_read_text(path))
                 for pkg in data.get("packages", []) + data.get("packages-dev", []):
                     # Packages served by Packagist carry its download-notification URL;
                     # private repositories (Satis, Private Packagist, VCS) do not.
                     if (pkg.get("name") and pkg.get("version")
                             and str(pkg.get("notification-url", "")).startswith("https://packagist.org/")):
                         found.append(("Packagist", pkg["name"], pkg["version"].lstrip("v"), rel))
-            elif name == "package-lock.json":
-                data = json.loads(path.read_text(encoding="utf-8"))
+            elif name in ("package-lock.json", "npm-shrinkwrap.json"):
+                data = json.loads(_read_text(path))
                 pkgs = data.get("packages")
                 entries = []
                 if isinstance(pkgs, dict):
-                    entries = [(k.split("node_modules/")[-1], e) for k, e in pkgs.items() if k.startswith("node_modules/")]
+                    entries = [(k.split("node_modules/")[-1], e) for k, e in pkgs.items() if "node_modules/" in k]
                 else:
-                    entries = list((data.get("dependencies") or {}).items())
+                    entries = list(_npm_v1(data.get("dependencies") or {}))
                 for dep, entry in entries:
                     if (isinstance(entry, dict) and entry.get("version") and not entry.get("link")
                             and str(entry.get("resolved") or "").startswith(NPM_REGISTRY)):
                         found.append(("npm", dep, entry["version"], rel))
             elif re.fullmatch(r"requirements.*\.txt", name):
-                text = path.read_text(encoding="utf-8", errors="replace")
+                text = _read_text(path)
                 if (re.search(r"^\s*(-i\b|--index-url|--extra-index-url|-f\b|--find-links)", text, re.M)
                         or _pip_private_index()):
                     skipped.append(f"{rel}: usa índice próprio, não enviado")
                     continue
-                for line in text.splitlines():
+                for line in re.sub(r"\\\r?\n", " ", text).splitlines():
+                    line = re.sub(r"\s--hash[= ]\s*\S+", "", line)  # pip-compile --generate-hashes
                     m = re.match(r"\s*([A-Za-z0-9_.\-]+)(?:\[[^\]]*\])?\s*==\s*([A-Za-z0-9_.\-+!]+)\s*(?:[;#].*)?$", line)
                     if m:
                         found.append(("PyPI", m.group(1), m.group(2), rel))
             elif name in ("poetry.lock", "uv.lock", "Cargo.lock"):
-                text = path.read_text(encoding="utf-8", errors="replace")
+                text = _read_text(path)
                 for block in re.split(r"\n\[\[package\]\]", "\n" + text)[1:]:
                     n = re.search(r'^name\s*=\s*"([^"]+)"', block, re.M)
                     v = re.search(r'^version\s*=\s*"([^"]+)"', block, re.M)
@@ -408,7 +453,7 @@ def read_locks(folder: Path) -> Tuple[List[Tuple[str, str, str, str]], List[str]
                     if public:
                         found.append((eco, n.group(1), v.group(1), rel))
             elif name == "go.mod":
-                text = path.read_text(encoding="utf-8", errors="replace")
+                text = _read_text(path)
                 own = (re.search(r"^module\s+(\S+)", text, re.M) or [None, ""])[1]
                 # So o que esta em "require": exclude e replace citam modulos que nao entram no build.
                 block = False
@@ -429,7 +474,7 @@ def read_locks(folder: Path) -> Tuple[List[Tuple[str, str, str, str]], List[str]
                     if m and not _go_private(m.group(1), own):
                         found.append(("Go", m.group(1), m.group(2), rel))
             elif name == "Gemfile.lock":
-                text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+                text = _read_text(path).replace("\r\n", "\n")
                 for section in re.split(r"\n\s*\n", text):
                     if not section.startswith("GEM\n"):
                         continue
@@ -443,13 +488,13 @@ def read_locks(folder: Path) -> Tuple[List[Tuple[str, str, str, str]], List[str]
                 if _nuget_private_feed(path, folder):
                     skipped.append(f"{rel}: feed NuGet próprio configurado, não enviado")
                     continue
-                data = json.loads(path.read_text(encoding="utf-8"))
+                data = json.loads(_read_text(path))
                 for deps in (data.get("dependencies") or {}).values():
                     for pkg, entry in deps.items():
                         if entry.get("resolved") and entry.get("type") != "Project":
                             found.append(("NuGet", pkg, entry["resolved"], rel))
         except (OSError, ValueError, AttributeError, TypeError):
-            continue
+            unread.append(f"{rel} (ilegível ou corrompido)")
     return sorted(set(found)), skipped
 
 
@@ -458,25 +503,88 @@ def _severity(vuln: Dict[str, Any]) -> str:
     return sev if sev in ("CRITICAL", "HIGH", "MODERATE", "MEDIUM", "LOW") else "?"
 
 
+def _ranges(vuln: Dict[str, Any], name: str) -> List[List[Dict[str, Any]]]:
+    """Events of every version range of the package. GIT ranges hold commit hashes, not versions."""
+    return [rng.get("events") or [] for aff in vuln.get("affected") or []
+            if (aff.get("package") or {}).get("name", "").lower() == name.lower()
+            for rng in aff.get("ranges") or [] if rng.get("type") != "GIT"]
+
+
+def _fixes(vuln: Dict[str, Any], name: str, installed: str) -> List[str]:
+    """Fixed versions above the installed one, lowest first."""
+    found = {str(ev["fixed"]) for events in _ranges(vuln, name) for ev in events if ev.get("fixed")}
+    return sorted((v for v in found if _vkey(v) > _vkey(installed)), key=_vkey)
+
+
 def _fixed(vuln: Dict[str, Any], name: str, installed: str) -> Optional[str]:
     """The lowest fixed version above the installed one. A flaw is often fixed on several
     branches (2.2.28, 3.2.14, 4.0.6); the first "fixed" event may belong to an older branch."""
-    mine = _vkey(installed)
-    fixes = []
+    return next(iter(_fixes(vuln, name, installed)), None)
+
+
+def _affects(vuln: Dict[str, Any], name: str, version: str) -> bool:
+    """Is this version vulnerable? Same evaluation as the OSV schema: it is listed, or the last
+    event at or below it in some range is "introduced"."""
+    mine = _vkey(version)
     for aff in vuln.get("affected") or []:
-        if (aff.get("package") or {}).get("name", "").lower() != name.lower():
-            continue
-        for rng in aff.get("ranges") or []:
-            for ev in rng.get("events") or []:
-                if ev.get("fixed") and _vkey(str(ev["fixed"])) > mine:
-                    fixes.append(str(ev["fixed"]))
-    return min(fixes, key=_vkey) if fixes else None
+        if (aff.get("package") or {}).get("name", "").lower() == name.lower() \
+                and any(_vkey(str(v)) == mine for v in aff.get("versions") or []):
+            return True
+    for events in _ranges(vuln, name):
+        hit, last = False, None
+        for ev in events:
+            for field in ("introduced", "fixed", "last_affected"):
+                if ev.get(field) is None:
+                    continue
+                at = _vkey(str(ev[field]))
+                reached = ev[field] == "0" or (at < mine if field == "last_affected" else at <= mine)
+                if reached and (last is None or at >= last):
+                    hit, last = field == "introduced", at
+        if hit:
+            return True
+    return False
 
 
-def _clean(text: str, limit: int = 80) -> str:
-    text = re.sub(r"[\x00-\x1f\x7f]", " ", text or "")
-    text = re.sub(r"\s+", " ", text).strip()
-    return text[:limit] + ("..." if len(text) > limit else "")
+def _upgrade(vulns: List[Dict[str, Any]], name: str, installed: str) -> Tuple[Optional[str], int]:
+    """(version that fixes the most flaws, how many it leaves open). The highest "fixed" is not
+    enough: 4.0.8 may close one flaw and still hold another that was fixed in 3.2.14 and 4.1.2."""
+    options = sorted({f for v in vulns for f in _fixes(v, name, installed)}, key=_vkey)
+    if not options:
+        return None, len(vulns)
+    best = min(options, key=lambda o: sum(_affects(v, name, o) for v in vulns))
+    return best, sum(_affects(v, name, best) for v in vulns)
+
+
+def _osv_hits(fetch: "Fetcher", queries: List[Dict[str, Any]]) -> Tuple[List[Tuple[int, str]], bool]:
+    """((query index, flaw id) for every known flaw, whether the list is incomplete)."""
+    hits: List[Tuple[int, str]] = []
+    pending = list(enumerate(queries))
+    for page in range(MAX_PAGES):
+        following = []
+        for start in range(0, len(pending), 500):
+            chunk = pending[start:start + 500]
+            try:
+                data = fetch.get_json(OSV_BATCH, "osv", {"queries": [q for _, q in chunk]})
+            except Unchecked:
+                if page == 0:
+                    raise
+                return hits, True
+            results = data.get("results") if isinstance(data, dict) else None
+            if not isinstance(results, list) or len(results) != len(chunk):
+                raise Unchecked("formato do OSV mudou (results ausente ou incompleto)")
+            for (idx, query), res in zip(chunk, results):
+                res = res or {}
+                hits += [(idx, v["id"]) for v in res.get("vulns") or [] if v.get("id")]
+                if res.get("next_page_token"):
+                    following.append((idx, dict(query, page_token=res["next_page_token"])))
+        pending = following
+        if not pending:
+            return hits, False
+    return hits, True
+
+
+def _short_list(items: List[str]) -> str:
+    return "; ".join(items[:5]) + (f"; e mais {len(items) - 5}" if len(items) > 5 else "")
 
 
 SEV_ORDER = {"CRITICAL": 0, "HIGH": 1, "MODERATE": 2, "MEDIUM": 2, "LOW": 3, "?": 4}
@@ -486,34 +594,40 @@ def cmd_deps(args, fetch: Fetcher, registry) -> Tuple[int, Dict[str, Any], List[
     folder = Path(args.pasta)
     if not folder.exists():
         raise FileNotFoundError(args.pasta)
-    deps, skipped = read_locks(folder if folder.is_dir() else folder.parent)
+    unread: List[str] = []
+    deps, skipped = read_locks(folder if folder.is_dir() else folder.parent, unread)
     out: Dict[str, Any] = {"pasta": str(folder), "dependencias": len(deps), "consultado_em": date.today().isoformat(),
-                           "fontes": [OSV_BATCH, KEV_URL], "falhas": [], "nao_enviados": skipped}
-    note = (["Não enviados ao OSV (fonte privada ou não comprovadamente pública): " + "; ".join(skipped[:5])]
-            if skipped else [])
+                           "fontes": [OSV_BATCH, KEV_URL], "falhas": [], "nao_enviados": skipped, "nao_lidos": unread}
+    # Warnings come before the packages: the text output is cut from the end.
+    warnings = []
+    if unread:
+        warnings.append(f"Não lidos, dependências NÃO conferidas: {_short_list(unread)}. "
+                        "Use a ferramenta da linguagem (npm audit, yarn audit, pnpm audit, composer audit, pip-audit).")
+    if skipped:
+        warnings.append(f"Não enviados ao OSV (fonte privada ou não comprovadamente pública): {_short_list(skipped)}")
     if not deps:
-        lines = note + ["Nenhum arquivo de trava com dependências públicas de versão fixa encontrado (composer.lock, package-lock.json, "
-                 "requirements com ==, poetry.lock, uv.lock, Cargo.lock, go.mod, Gemfile.lock, packages.lock.json). "
-                 "Use a ferramenta da linguagem (npm audit, composer audit, pip-audit) ou gere o lockfile."]
-        return OK, out, lines
+        if not unread:
+            warnings.append("Nenhum arquivo de trava com dependências públicas de versão fixa encontrado (composer.lock, package-lock.json, "
+                            "requirements com ==, poetry.lock, uv.lock, Cargo.lock, go.mod, Gemfile.lock, packages.lock.json). "
+                            "Use a ferramenta da linguagem (npm audit, composer audit, pip-audit) ou gere o lockfile.")
+        return (UNCHECKED if unread else OK), out, warnings
     queries = [{"package": {"name": n, "ecosystem": e}, "version": v} for e, n, v, _ in deps]
-    hits: List[Tuple[int, str]] = []
-    for start in range(0, len(queries), 500):
-        data = fetch.get_json(OSV_BATCH, "osv", {"queries": queries[start:start + 500]})
-        results = data.get("results") if isinstance(data, dict) else None
-        if not isinstance(results, list):
-            raise Unchecked("formato do OSV mudou (results ausente)")
-        for i, res in enumerate(results):
-            for v in (res or {}).get("vulns") or []:
-                if v.get("id"):
-                    hits.append((start + i, v["id"]))
-    kev_ids = set()
+    hits, incomplete = _osv_hits(fetch, queries)
+    if incomplete:
+        out["osv"] = "lista incompleta"
+        warnings.append("OSV: lista de falhas incompleta, há mais do que o mostrado.")
+    kev_ids: Optional[set] = None  # None = not checked, which is not the same as "not exploited"
     if hits:
         try:
             kev = fetch.get_json(KEV_URL, "kev")
-            kev_ids = {v.get("cveID") for v in kev.get("vulnerabilities", []) if v.get("cveID")}
-        except Unchecked:
+            entries = kev.get("vulnerabilities") if isinstance(kev, dict) else None
+            kev_ids = {v.get("cveID") for v in entries or [] if v.get("cveID")}
+            if not kev_ids:
+                kev_ids = None
+                raise Unchecked("formato da fonte mudou")
+        except Unchecked as exc:
             out["kev"] = "não conferido"
+            warnings.append(f"CISA KEV não conferido ({exc}): não dá para dizer se alguma falha é explorada ativamente.")
     # Detail calls are one request each: spread them across packages so a package with
     # dozens of flaws does not hide the others.
     by_pkg: Dict[int, List[str]] = {}
@@ -530,53 +644,63 @@ def cmd_deps(args, fetch: Fetcher, registry) -> Tuple[int, Dict[str, Any], List[
             break
         depth += 1
     rows = []
+    details: Dict[int, List[Dict[str, Any]]] = {}
     for idx, vid in order:
         eco, name, version, rel = deps[idx]
         try:
             vuln = fetch.get_json(OSV_VULN.format(id=urllib.parse.quote(vid)), "osv")
         except Unchecked:
             vuln = {}
+        if vuln:
+            details.setdefault(idx, []).append(vuln)
         # O CVE pode ser o proprio id do registro, nao so um apelido.
         ids = [vuln.get("id") or vid] + list(vuln.get("aliases") or [])
         aliases = list(dict.fromkeys(str(a) for a in ids if str(a).startswith("CVE-")))
+        exploited: Optional[bool] = any(a in kev_ids for a in aliases) if kev_ids is not None else None
+        if not vuln and not exploited:
+            exploited = None
         rows.append({"pacote": name, "versao": version, "ecossistema": eco, "arquivo": rel, "id": vid,
                      "cve": aliases[:2], "gravidade": _severity(vuln), "corrigida_em": _fixed(vuln, name, version),
-                     "explorada_ativamente": any(a in kev_ids for a in aliases),
-                     "resumo": _clean(vuln.get("summary", ""))})
+                     "explorada_ativamente": exploited, "detalhe_conferido": bool(vuln)})
     rows.sort(key=lambda r: (not r["explorada_ativamente"], SEV_ORDER.get(r["gravidade"], 4), r["pacote"]))
     out["falhas"] = rows
     out["falhas_sem_detalhe"] = max(0, len(hits) - MAX_DETAILS)
-    # One line per package: worst severity, how many flaws, the lowest version that fixes all
-    # detailed ones, and the most serious id. The full list stays in --json.
-    pkgs: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
-    for idx, vid in hits:
-        eco, name, version, rel = deps[idx]
-        pkgs.setdefault((name, version, rel), {"total": 0, "rows": []})["total"] += 1
-    for r in rows:
-        pkgs[(r["pacote"], r["versao"], r["arquivo"])]["rows"].append(r)
+    # One line per package: worst severity, how many flaws, the lowest version that none of the
+    # detailed ones affects, and the most serious id. The full list stays in --json.
     summary = []
-    for (name, version, rel), info in pkgs.items():
-        detailed = info["rows"]
+    for idx, ids in by_pkg.items():
+        eco, name, version, rel = deps[idx]
+        detailed = [r for r in rows if (r["ecossistema"], r["pacote"], r["versao"], r["arquivo"]) == deps[idx]]
+        checked = details.get(idx, [])
         worst = min((SEV_ORDER.get(r["gravidade"], 4) for r in detailed), default=4)
-        kev = any(r["explorada_ativamente"] for r in detailed)
-        fixes = [r["corrigida_em"] for r in detailed if r["corrigida_em"]]
-        target = max(fixes, key=_vkey) if fixes else None
+        flags = [r["explorada_ativamente"] for r in detailed] + [None] * (len(ids) - len(detailed))
+        target, left = _upgrade(checked, name, version)
         top = sorted(detailed, key=lambda r: SEV_ORDER.get(r["gravidade"], 4))[:1]
-        summary.append({"pacote": name, "versao": version, "arquivo": rel, "falhas": info["total"],
-                        "pior": [k for k, v in SEV_ORDER.items() if v == worst][0], "kev": kev,
-                        "atualizar_para": target, "exemplo": top[0]["id"] + (f" {top[0]['cve'][0]}" if top and top[0]["cve"] else "") if top else None})
+        summary.append({"pacote": name, "versao": version, "arquivo": rel, "falhas": len(ids), "detalhadas": len(checked),
+                        "pior": [k for k, v in SEV_ORDER.items() if v == worst][0],
+                        "kev": True if True in flags else None if None in flags else False,
+                        "atualizar_para": None if left else target, "correcao_parcial": target if left else None, "sem_correcao": left,
+                        "exemplo": top[0]["id"] + (f" {top[0]['cve'][0]}" if top[0]["cve"] else "") if top else None})
     summary.sort(key=lambda s: (not s["kev"], SEV_ORDER.get(s["pior"], 4), s["pacote"]))
     out["por_pacote"] = summary
     lines = [f"{len(deps)} dependências fixas lidas; {len(hits)} falhas conhecidas em {len(summary)} pacotes "
-             f"(OSV, {out['consultado_em']})."]
+             f"(OSV, {out['consultado_em']})." + (f" ATENÇÃO: {len(unread)} arquivos NÃO lidos." if unread else "")] + warnings
     for s in summary:
         tag = " [EXPLORADA ATIVAMENTE, CISA KEV]" if s["kev"] else ""
-        fix = f"; atualizar para {s['atualizar_para']} ou mais nova" if s["atualizar_para"] else "; sem versão corrigida informada"
+        if s["atualizar_para"]:
+            fix = f"; atualizar para {s['atualizar_para']}"
+        elif s["correcao_parcial"]:
+            fix = (f"; {s['correcao_parcial']} corrige {s['detalhadas'] - s['sem_correcao']} de {s['detalhadas']}, "
+                   "nenhuma versão citada corrige todas")
+        else:
+            fix = "; sem versão corrigida informada" if s["detalhadas"] else ""
+        if s["detalhadas"] < s["falhas"]:
+            fix += f"; detalhe não conferido em {s['falhas'] - s['detalhadas']}"
         ex = f"; ex.: {s['exemplo']}" if s["exemplo"] else ""
         lines.append(f"- {s['pior']}{tag} {s['pacote']} {s['versao']} ({s['arquivo']}): {s['falhas']} falhas{fix}{ex}")
     if out["falhas_sem_detalhe"]:
         lines.append(f"({out['falhas_sem_detalhe']} falhas sem detalhe consultado; gravidade e versão acima cobrem só as detalhadas.)")
-    return (ACT if hits else OK), out, lines + note
+    return (ACT if hits else UNCHECKED if unread or incomplete else OK), out, lines
 
 
 # --------------------------------------------------------------------------- where, list, diagnostics
