@@ -292,6 +292,12 @@ class ScannerTest(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(self.rules("a.c", line + "\n"), ["c-comando-shell"])
 
+    def test_code_after_a_closed_html_comment_is_read(self):
+        for end in ("-->", "--!>"):  # browsers close a comment on both
+            with self.subTest(end=end):
+                self.assertEqual(self.rules("a.php", f"<!-- x {end} <?php echo $_GET['a']; ?>\n"), ["echo-sem-escape"])
+                self.assertEqual(self.rules("a.php", f"<!-- <?php echo $_GET['a']; ?> {end}\n"), [])
+
     def test_comment_only_lines_are_still_skipped(self):
         for line in ("/* system(cmd); */", "/* system(cmd);", "/* a */ // system(cmd);", "* system(cmd);"):
             with self.subTest(line=line):

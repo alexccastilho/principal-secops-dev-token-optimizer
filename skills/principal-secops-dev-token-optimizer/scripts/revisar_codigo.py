@@ -794,7 +794,7 @@ def _is_comment(stripped: str, kind: str) -> bool:
     return bool(extra) and stripped.lower().startswith(extra)
 
 
-_CLOSED_COMMENT = re.compile(r"(?:\*/|/\*.*?\*/|<!--.*?-->)\s*")
+_CLOSED_COMMENT = re.compile(r"(?:\*/|/\*.*?\*/|<!--.*?--!?>)\s*", re.S)
 
 
 def _after_closed_comments(stripped: str) -> str:
