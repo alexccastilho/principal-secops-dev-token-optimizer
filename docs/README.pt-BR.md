@@ -82,7 +82,7 @@ claude plugin marketplace add alexccastilho/principal-secops-dev-token-optimizer
 claude plugin install principal-secops-dev-token-optimizer@alexccastilho-skills --scope user
 ```
 
-A skill entra em ação sozinha quando o pedido combina com ela. O plugin também traz o comando `/secops-refatorar`, do modo refatoração (nome completo `/principal-secops-dev-token-optimizer:secops-refatorar`, se outro plugin usar o nome curto). Para atualizar: `/plugin marketplace update alexccastilho-skills`.
+A skill entra em ação sozinha quando o pedido combina com ela. O plugin também traz o comando `/secops-refatorar`, do modo refatoração (nome completo `/principal-secops-dev-token-optimizer:secops-refatorar`, se outro plugin usar o nome curto). Para atualizar, rode `claude plugin marketplace update alexccastilho-skills` e depois `claude plugin update principal-secops-dev-token-optimizer@alexccastilho-skills` no terminal, e reinicie o Claude Code.
 
 ### Claude Code: cópia manual
 
@@ -108,6 +108,30 @@ Reinicie o Claude Code depois de copiar. A cópia manual não traz o comando `/s
 Para gerar o ZIP você mesmo: `python tools/build_zip.py` (o arquivo sai em `dist/`).
 
 ## Uso
+
+### Passo a passo
+
+1. **Instale** uma vez, por um dos três caminhos acima, e abra o Claude na pasta do seu projeto (Claude Code) ou numa conversa nova (claude.ai).
+2. **Confira se ela está lá.** No terminal, `claude plugin list` mostra `principal-secops-dev-token-optimizer` como ativado. No claude.ai, ela aparece ligada em **Customize > Skills**.
+3. **Peça com as suas palavras.** Diga o que você quer que aconteça, não como programar: "quero que o cliente receba um e-mail quando o pedido sair".
+4. **Responda a uma pergunta, se houver.** Em código que já existe, ela faz no máximo uma pergunta, sobre o negócio. Um projeto do zero começa com uma lista curta e numerada de perguntas.
+5. **Leia a lista de mudanças.** Quando a mudança atinge mais de 2 arquivos, ela lista tudo antes, uma linha para cada. A tabela abaixo diz quando ela segue e quando espera por você.
+6. **Faça o teste que ela indicar.** Toda mudança termina com um teste concreto, com o caso que deve funcionar e o caso que deve falhar.
+
+### Quando ela espera o seu "pode"
+
+| Situação | O que ela faz |
+|---|---|
+| Até 2 arquivos, mudança de rotina | faz e diz como testar |
+| Mais de 2 arquivos, projeto no Git sem nada pendente, mudança de rotina | lista as mudanças e segue na mesma resposta (novidade da 2.4.0) |
+| Mais de 2 arquivos, sem Git ou com alterações ainda não salvas no Git | lista as mudanças e espera |
+| Mais de 2 arquivos, e a mudança mexe em login, permissões, pagamentos, dados pessoais, estrutura do banco, publicação, ou num endereço, coluna ou formato de dados de que outros dependem | lista as mudanças e espera |
+| Qualquer ação que apague algo ou não tenha volta, seja qual for o número de arquivos | diz o que será perdido e como fazer a cópia de segurança, e espera |
+| Modo refatoração | explica o modo e espera antes de mudar qualquer coisa |
+
+Para aprovar sempre antes, diga isso no pedido: "me mostre o plano e espere o meu pode".
+
+### Exemplos
 
 Não precisa chamar a skill pelo nome. Alguns pedidos que a acionam, do jeito que quem não programa escreveria:
 

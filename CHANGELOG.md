@@ -4,6 +4,20 @@
 
 All notable changes to this project. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [SemVer](https://semver.org/).
 
+## [2.4.0] - 2026-12-18
+
+Fewer stops on routine work, and a step-by-step usage guide.
+
+### Changed
+- `SKILL.md`, section 4, rule 6: for a change in more than 2 files, the skill still lists the changes first, but no longer always waits for a "pode". It waits when undoing is hard (no Git, or uncommitted changes in the files), when a public contract changes, or when the change touches login, permissions, payments, personal data, a schema or a deploy. Destructive actions (rule 8) and refactor mode are unchanged.
+
+### Added
+- README, in the three languages: how to use it step by step, when it waits for your "pode", and the full update commands.
+- Two evaluation scenarios for the new rule (36 and 37).
+
+### Measured
+- Dry run on Claude Opus 5.5, with no tools, 5 runs per version in 4 situations. Routine text change in 4 files, in Git: 2.3.2 stopped in 5 of 5, 2.4.0 went on in 5 of 5. No Git, login change and route change: both versions waited in 5 of 5. It measures the decision to go on or wait, not full tasks.
+
 ## [2.3.2] - 2026-12-14
 
 Cases where a script said "ok" without having checked, found in an adversarial review of 2.3.1. The new tests are in `tests/test_false_ok.py`.
