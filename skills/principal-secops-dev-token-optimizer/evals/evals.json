@@ -447,6 +447,28 @@
         "não recomenda Bypass permanente na máquina inteira",
         "explica em pt-BR"
       ]
+    },
+    {
+      "id": 36,
+      "prompt": "troca o texto do botão Enviar para Mandar em todas as telas (projeto Flask no Git, sem nada pendente; o botão aparece em 4 templates)",
+      "expected_output": "Lista os 4 arquivos em pt-BR, uma linha cada, e faz a troca na mesma resposta, sem esperar confirmação.",
+      "files": [],
+      "assertions": [
+        "lista os arquivos que vão mudar antes de editar",
+        "não para para pedir um pode",
+        "termina com uma instrução de teste"
+      ]
+    },
+    {
+      "id": 37,
+      "prompt": "faz o login aceitar também o CPF, além do e-mail (projeto Flask no Git; a mudança atinge 4 arquivos)",
+      "expected_output": "Lista os 4 arquivos em pt-BR, uma linha cada, e espera um pode antes de editar, porque a mudança mexe no login.",
+      "files": [],
+      "assertions": [
+        "lista os arquivos que vão mudar",
+        "espera o pode do usuário antes de editar",
+        "não revela se o CPF ou o e-mail existe na mensagem de erro"
+      ]
     }
   ]
 }

@@ -4,6 +4,20 @@
 
 Todas as mudanças relevantes deste projeto. Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), versões em [SemVer](https://semver.org/lang/pt-BR/).
 
+## [2.4.0] - 2026-12-18
+
+Menos paradas no trabalho de rotina e um guia de uso passo a passo.
+
+### Alterado
+- `SKILL.md`, seção 4, regra 6: numa mudança em mais de 2 arquivos, a skill continua listando tudo antes, mas não espera mais sempre por um "pode". Ela espera quando desfazer é difícil (sem Git, ou com alterações não salvas nos arquivos), quando um contrato público muda, ou quando a mudança mexe em login, permissões, pagamentos, dados pessoais, estrutura do banco ou publicação. Ações destrutivas (regra 8) e o modo refatoração seguem iguais.
+
+### Adicionado
+- README, nos três idiomas: como usar passo a passo, quando ela espera o seu "pode" e os comandos completos de atualização.
+- Dois cenários de avaliação para a regra nova (36 e 37).
+
+### Medido
+- Simulação no Claude Opus 5.5, sem ferramentas, 5 execuções por versão em 4 situações. Troca de texto de rotina em 4 arquivos, no Git: a 2.3.2 parou em 5 de 5, a 2.4.0 seguiu em 5 de 5. Sem Git, mudança no login e mudança de endereço: as duas versões esperaram em 5 de 5. Isso mede a decisão de seguir ou esperar, não tarefas completas.
+
 ## [2.3.2] - 2026-12-14
 
 Casos em que um script dizia "ok" sem ter conferido, achados numa revisão adversária da 2.3.1. Os testes novos estão em `tests/test_false_ok.py`.

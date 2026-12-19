@@ -82,7 +82,7 @@ claude plugin marketplace add alexccastilho/principal-secops-dev-token-optimizer
 claude plugin install principal-secops-dev-token-optimizer@alexccastilho-skills --scope user
 ```
 
-The skill starts on its own when a request matches it. The plugin also brings the `/secops-refatorar` command for refactor mode (full name `/principal-secops-dev-token-optimizer:secops-refatorar`, if another plugin uses the short one). To update: `/plugin marketplace update alexccastilho-skills`.
+The skill starts on its own when a request matches it. The plugin also brings the `/secops-refatorar` command for refactor mode (full name `/principal-secops-dev-token-optimizer:secops-refatorar`, if another plugin uses the short one). To update, run `claude plugin marketplace update alexccastilho-skills` and then `claude plugin update principal-secops-dev-token-optimizer@alexccastilho-skills` in the terminal, and restart Claude Code.
 
 ### Claude Code: manual copy
 
@@ -108,6 +108,32 @@ Restart Claude Code after copying. A manual copy does not include the `/secops-r
 To build the ZIP yourself: `python tools/build_zip.py` (it goes to `dist/`).
 
 ## Usage
+
+### Step by step
+
+1. **Install** it once, by one of the three ways above, and open Claude in your project's folder (Claude Code) or in a new conversation (claude.ai).
+2. **Check that it is there.** In the terminal, `claude plugin list` shows `principal-secops-dev-token-optimizer` as enabled. In claude.ai, it appears turned on under **Customize > Skills**.
+3. **Ask in your own words**, in Portuguese. Say what you want to happen, not how to program it: "quero que o cliente receba um e-mail quando o pedido sair".
+4. **Answer one question, if there is one.** On existing code it asks at most one business question. A project from scratch starts with one short numbered list of questions.
+5. **Read the list of changes.** When more than 2 files change, it lists them first, one line each. The table below says when it goes on and when it waits for you.
+6. **Do the test it gives you.** Every change ends with one concrete test, with the case that must work and the case that must fail.
+
+### When it waits for your "pode"
+
+"Pode" is Portuguese for "go ahead".
+
+| Situation | What it does |
+|---|---|
+| Up to 2 files, routine change | does it and tells you how to test |
+| More than 2 files, project in Git with nothing pending, routine change | lists the changes and goes on in the same answer (new in 2.4.0) |
+| More than 2 files, and there is no Git or the files have uncommitted changes | lists the changes and waits |
+| More than 2 files, and the change touches login, permissions, payments, personal data, the database structure, a deploy, or an address, column or data format others depend on | lists the changes and waits |
+| Anything that deletes or cannot be undone, whatever the number of files | says what will be lost and how to back it up, and waits |
+| Refactor mode | explains the mode and waits before changing anything |
+
+To always approve first, say so in the request: "me mostre o plano e espere o meu pode".
+
+### Examples
 
 You do not need to name the skill. A few requests that trigger it, as a person who does not program would write them:
 
